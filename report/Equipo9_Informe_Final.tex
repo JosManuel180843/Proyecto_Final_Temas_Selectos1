@@ -1,0 +1,261 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlist{nosep,leftmargin=1.3em}
+\captionsetup{font=small}
+\graphicspath{{../figures/}}
+
+\begin{document}
+
+% ------------------------------------------------------------ cover
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+{\large Universidad de las Américas Puebla\\[2pt] LIS4032 Temas Selectos 1 --- Machine Learning \\[2pt] Dr.\ Edwin Montes Orozco}\\[3cm]
+{\LARGE\bfseries Who Is Going to Drop Out?\\[6pt] Early Prediction of Student Dropout}\\[10pt]
+{\Large Machine Learning Project --- Final Report (Part 2)}\\[3cm]
+{\large Team 9}\\[10pt]
+\renewcommand{\arraystretch}{1.4}\begin{tabular}{ll}
+\textbf{Jose Manuel Daniel Morales} & ID 180843\\
+\textbf{Abril Morales Huerta} & ID 181278\\
+\textbf{Anellisse Herrera Maldonado} & ID 181565\\
+\end{tabular}\\[\fill]
+{\large December 2026}
+\end{titlepage}
+
+% ------------------------------------------------------------ 1
+\section{Problem and data}
+
+Dropping out of university costs students time and money and costs institutions resources they already invested. Part of it can be prevented if support arrives early: dropout is a gradual process \cite{tinto}, and academic records can flag students at risk \cite{kotsiantis}. Our question is: \textbf{at the end of the first semester, can we predict whether a student will end up as \emph{Dropout}, \emph{Enrolled} (still studying when the program should have ended) or \emph{Graduate}?} The intended users are the tutoring and student-support offices, who would use the predictions to decide whom to contact first. The model supports that decision; it does not label students.
+
+We use the public dataset \emph{Predict Students' Dropout and Academic Success} \cite{realinho} (UCI, CC BY 4.0, \url{https://archive.ics.uci.edu/dataset/697}, file \texttt{data.csv}): \textbf{4,424 students} of a Portuguese institution, one row per student, with background, admission, economic, first- and second-semester academic variables and three macroeconomic indicators. The file has no missing values or duplicates. Because the prediction is made after the first semester, the \textbf{six second-semester variables are excluded} (they are known later and almost reveal the answer \cite{kaufman}); together with the identifier this leaves \textbf{30 predictors} (21 numeric or binary, 9 nominal coded as numbers). The target is unbalanced (49.9\% \emph{Graduate}, 32.1\% \emph{Dropout}, 17.9\% \emph{Enrolled}), so the primary metric, fixed before any result, is \textbf{macro F1}, which weights the three classes equally \cite{sokolova}. We also report accuracy, macro precision and recall, and recall and precision of \emph{Dropout}, the class the office cares about most.
+
+\textbf{Split and preparation (unchanged since Part 1).} Students are independent and there is no time order, so the data were split \textbf{70/15/15 at random, stratified by the target, seed 42} (3,096 / 664 / 664). The assignment of each \texttt{student\_id} is stored in \texttt{particiones.csv} and is \emph{read} from that file in Part 2. All preprocessing lives in a \texttt{Pipeline} with a \texttt{ColumnTransformer}: median imputation and standardization for numeric variables, most-frequent imputation and one-hot encoding (categories with fewer than 10 students grouped as ``infrequent'') for nominal ones. Imbalance is handled with \texttt{class\_weight}, without resampling \cite{he}.
+
+% ------------------------------------------------------------ 2
+\section{Corrections since Part 1}
+
+Table~\ref{tab:corr} lists the feedback we received and where each point is addressed. The problem, data, predictors, preprocessing and reserved test set did not change.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}p{8.6cm} >{\raggedright\arraybackslash}p{3.3cm}@{}}
+\toprule
+\textbf{Feedback} & \textbf{What we did} & \textbf{Where}\\
+\midrule
+Analyze errors, especially \emph{Dropout} vs \emph{Enrolled} & Out-of-fold profiles of each type of error, errors by courses passed, overlap of predicted probabilities, test examples & Sec.~\ref{sec:err}, \ref{sec:final}; notebook \S6, \S9\\
+Check with cross-validation whether finalist differences hold & 5-fold CV of the Part 1 configurations; 5$\times$5 repeated CV with paired differences for the tuned models & Sec.~\ref{sec:cv}; notebook \S3, \S5\\
+Report length & Kept to 5--7 pages; detailed tables moved to the notebook and \texttt{results/} & This report\\
+\texttt{requirements.txt} did not install & Removed \texttt{python==3.13} (pip cannot install Python), pinned \texttt{notebook}, \texttt{ipykernel}, \texttt{nbconvert}; Python version moved to README; tested in a clean environment & \texttt{requirements.txt}, \texttt{README.md}\\
+\bottomrule
+\end{tabular}
+\caption{Feedback from Part 1 and corrections.}
+\label{tab:corr}
+\end{table}
+
+% ------------------------------------------------------------ 3
+\section{Validation protocol, tuning and model choice}
+\label{sec:cv}
+
+\textbf{Protocol.} Training and validation were merged into a \textbf{development set of 3,760 students}. All comparisons use \textbf{stratified 5-fold cross-validation} with shuffling and seed 42: rows are independent and each held-out fold still contains 135 \emph{Enrolled} students, so five folds are enough. The \emph{same} folds are used for the baselines, both finalists and both searches, so scores are paired fold by fold. Because preprocessing is inside the pipeline, it is refitted on the training part of every fold.
+
+\textbf{Do the Part 1 differences hold?} With the Part 1 configurations, cross-validation gives a macro F1 of \textbf{0.678 $\pm$ 0.014} for the random forest and \textbf{0.674 $\pm$ 0.024} for logistic regression (mean $\pm$ standard deviation over folds), against 0.222 and 0.341 for the two \texttt{DummyClassifier} baselines. The forest wins in only 3 of 5 folds and the difference (0.004) is far smaller than the fold-to-fold variation. The forest still memorizes the training folds (0.965 vs 0.713 for logistic regression).
+
+\textbf{Searches} (details in Table~\ref{tab:cv}). \emph{Logistic regression}: \texttt{GridSearchCV} over $C \in \{0.01, 0.03, 0.1, 0.3, 1, 3, 10\}$ (from strong to weak regularization, log scale) and penalty L2 or L1 (solver \texttt{saga}), 14 configurations, about 35~s. The best is \textbf{L2, $C=0.1$} (0.679 $\pm$ 0.017); L1 was never better, so removing one-hot columns does not help. \emph{Random forest}: since it overfitted, \texttt{RandomizedSearchCV} (25 of 300 combinations, seed 42) explored how much each tree can memorize: \texttt{max\_depth} $\in$ \{8, 12, 16, 24, none\}, \texttt{min\_samples\_leaf} $\in$ \{1, 2, 4, 8, 16\}, \texttt{max\_features} $\in$ \{$\sqrt{p}$, 0.2, 0.35\}, balanced or balanced-subsample weights, and 200 or 400 trees, about 2.5~minutes. The best is \textbf{400 trees, no depth limit, \texttt{min\_samples\_leaf}=4, \texttt{max\_features}=$\sqrt{p}$, balanced} (0.679 $\pm$ 0.015). Larger leaves lowered the training-fold score from 0.965 to 0.865 at no cost in CV, so the tuned forest overfits less. Many configurations are within 0.005 of the best: tuning gave only +0.005 (logistic) and +0.001 (forest) over Part 1.
+
+\begin{table}[tb]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l l c c c c@{}}
+\toprule
+\textbf{Model} & \textbf{Configuration} & \textbf{CV macro F1} & \textbf{Train folds} & \textbf{Accuracy} & \textbf{Fit (s)}\\
+\midrule
+Dummy & most\_frequent & 0.222 $\pm$ 0.000 & 0.222 & 0.499 & 0.02\\
+Dummy & stratified & 0.339 $\pm$ 0.016 & 0.330 & 0.389 & 0.02\\
+Logistic regression & L2, $C=0.1$, balanced & 0.675 $\pm$ 0.020 & 0.706 & 0.716 & 0.12\\
+Random forest & 400 trees, leaf=4, $\sqrt{p}$, balanced & \textbf{0.680 $\pm$ 0.020} & 0.866 & 0.726 & 3.86\\
+\bottomrule
+\end{tabular}
+\caption{Tuned finalists and baselines, 5$\times$5 repeated stratified CV on the development set (25 splits). Fit = seconds per fit.}
+\label{tab:cv}
+\end{table}
+
+\textbf{Comparison of the tuned models.} The best score of a search is slightly optimistic, so we re-evaluated the tuned models with \textbf{5$\times$5 repeated stratified CV} (25 new splits, Table~\ref{tab:cv}, Figure~\ref{fig:cv}). The forest is ahead by \textbf{+0.005} macro F1 on average (standard deviation of the paired difference 0.011) and wins in \textbf{18 of 25} splits. So the ranking of Part 1 holds, but the gap is small compared with the variation of each model. Both models also make mostly the same mistakes: in out-of-fold predictions, 806 students are misclassified by both and only 475 by just one. \textbf{Choice:} following the rule fixed in Part 1 (highest mean CV macro F1) we select the \textbf{tuned random forest}; its 4-second training cost is irrelevant for an office that retrains once per semester. Logistic regression, 30 times cheaper and easier to explain, would be an almost equivalent alternative.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.6\linewidth]{cv_comparison.png}
+\caption{Macro F1 over 25 repeated-CV splits. Both finalists are far above the baselines and overlap with each other.}
+\label{fig:cv}
+\end{figure}
+
+% ------------------------------------------------------------ 4
+\section{Error analysis: \emph{Dropout} vs \emph{Enrolled}}
+\label{sec:err}
+
+To study the errors without touching the test set we used \textbf{out-of-fold (OOF) predictions}: each development student is predicted by the model trained on the other four folds. The tuned forest reaches an OOF macro F1 of 0.679, with F1 = 0.74 for \emph{Dropout}, 0.48 for \emph{Enrolled} and 0.82 for \emph{Graduate}. The most frequent confusion is \emph{Dropout}$\leftrightarrow$\emph{Enrolled}: 344 of 1,033 errors. Table~\ref{tab:prof} compares the average first-semester profile of each cell of the confusion matrix.
+
+\begin{table}[tb]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l r c c c c c c@{}}
+\toprule
+\textbf{True $\rightarrow$ predicted} & \textbf{n} & \textbf{Age} & \textbf{Passed} & \textbf{Grade} & \textbf{Fees ok} & \textbf{Debtor} & \textbf{P(Dropout)}\\
+\midrule
+Dropout $\rightarrow$ Dropout & 848 & 27.5 & 1.5 & 5.1 & 0.55 & 0.27 & 0.69\\
+Dropout $\rightarrow$ Enrolled & 211 & 21.9 & 3.9 & 11.8 & 0.99 & 0.11 & 0.29\\
+Enrolled $\rightarrow$ Dropout & 133 & 24.3 & 2.0 & 6.5 & 0.81 & 0.29 & 0.54\\
+Enrolled $\rightarrow$ Enrolled & 363 & 21.3 & 4.3 & 12.0 & 0.98 & 0.06 & 0.25\\
+Enrolled $\rightarrow$ Graduate & 179 & 22.7 & 6.2 & 12.7 & 0.98 & 0.08 & 0.17\\
+Graduate $\rightarrow$ Graduate & 1,516 & 21.7 & 6.7 & 13.2 & 0.99 & 0.04 & 0.14\\
+\bottomrule
+\end{tabular}
+\caption{Mean profile by cell of the OOF confusion matrix (random forest, development set). Passed = courses passed in the 1st semester; Grade = 1st-semester average (0--20); Fees ok and Debtor are proportions.}
+\label{tab:prof}
+\end{table}
+
+The table shows \textbf{two different kinds of error}:
+\begin{itemize}
+\item \textbf{Dropouts predicted as \emph{Enrolled}} (211, 17\% of all dropouts) had an ordinary first semester: 3.9 courses passed, grade 11.8, 99\% with fees up to date. They are practically identical to the \emph{Enrolled} students the model gets right (4.3 and 12.0). These students leave \emph{later}, for reasons that are not visible after one semester. With first-semester data there is almost no signal to catch them; this is a limit of the information, not of the model.
+\item \textbf{Enrolled students predicted as \emph{Dropout}} (133) had a weak first semester: 2.0 courses passed, grade 6.5, 19\% with fees not up to date and 29\% debtors. They look like dropouts and are probably at risk, so for the support office this false alarm is a reasonable call.
+\end{itemize}
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.95\linewidth]{error_analysis.png}
+\caption{Left: OOF probability of \emph{Dropout} by true class; \emph{Dropout} and \emph{Enrolled} overlap between 0.2 and 0.6. Right: class mix and OOF accuracy by courses passed in the first semester.}
+\label{fig:err}
+\end{figure}
+
+Figure~\ref{fig:err} shows where this happens. Accuracy is high at the extremes, 0.81 for students who pass no course (mostly dropouts) and 0.80 for those who pass 7 or more (mostly graduates), and falls to \textbf{0.54 for students who pass 3--4 courses}, where the three classes are mixed (42\% / 33\% / 25\%). This middle group alone contains 136 of the 344 \emph{Dropout}$\leftrightarrow$\emph{Enrolled} errors. A second weak spot are the 160 students with \textbf{0 courses enrolled} in the first semester: the model calls most of them \emph{Dropout}, but 67 of them graduate (accuracy 0.54). Logistic regression shows the same pattern, which confirms that the difficulty is in the data available at prediction time.
+
+% ------------------------------------------------------------ 5
+\section{Additional analysis: errors and decisions}
+\label{sec:thr}
+
+\textbf{Question.} The office wants to find future dropouts. Missing one (false negative) is worse than contacting a student who did not need it (false positive). Can a different decision rule reduce the expected cost, and how much macro F1 does it cost? \textbf{Rule:} predict \emph{Dropout} when $P(\text{Dropout}) \ge t$, otherwise the more likely of \emph{Enrolled} and \emph{Graduate}. We compared the usual argmax with \textbf{six thresholds} ($t = 0.25, \dots, 0.50$) on the \textbf{OOF probabilities} of both finalists, never on test data. We assume a \textbf{hypothetical cost} of 3 units for a missed dropout and 1 unit for an unnecessary contact, and we also report 2:1 and 5:1, because the real ratio must be set by the office.
+
+\begin{table}[tb]
+\centering\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l c c c c c c c c@{}}
+\toprule
+& & \multicolumn{2}{c}{\textbf{Dropout}} & \textbf{Missed} & \textbf{False} & \multicolumn{3}{c}{\textbf{Cost (FN:FP)}}\\
+\cmidrule(lr){3-4}\cmidrule(lr){7-9}
+\textbf{Rule} & \textbf{Macro F1} & Recall & Prec. & \textbf{dropouts} & \textbf{alarms} & 2:1 & \textbf{3:1} & 5:1\\
+\midrule
+argmax & \textbf{0.679} & 0.703 & 0.784 & 359 & 234 & 952 & 1,311 & 2,029\\
+$t=0.25$ & 0.611 & 0.857 & 0.618 & 173 & 640 & 986 & \textbf{1,159} & \textbf{1,505}\\
+$t=0.30$ & 0.646 & 0.791 & 0.684 & 252 & 441 & 945 & 1,197 & 1,701\\
+$t=0.35$ & 0.672 & 0.742 & 0.746 & 312 & 304 & \textbf{928} & 1,240 & 1,864\\
+$t=0.40$ & 0.677 & 0.696 & 0.792 & 367 & 220 & 954 & 1,321 & 2,055\\
+$t=0.50$ & 0.674 & 0.613 & 0.872 & 467 & 109 & 1,043 & 1,510 & 2,444\\
+\bottomrule
+\end{tabular}
+\caption{Decision rules for the random forest on OOF development predictions (1,207 dropouts). $t=0.45$ is in the notebook. Bold: best value in each column.}
+\label{tab:thr}
+\end{table}
+
+\textbf{Results} (Table~\ref{tab:thr}, Figure~\ref{fig:thr}). Lowering $t$ trades precision for recall of \emph{Dropout}. With $t=0.25$ the number of missed dropouts falls from 359 to 173 and the 3:1 cost falls by 12\% (1,311 $\rightarrow$ 1,159), the minimum of the grid. With a 2:1 ratio the best threshold is 0.35, so \textbf{the choice depends on the cost ratio}. The price is macro F1 (0.679 $\rightarrow$ 0.611), mainly because more \emph{Enrolled} students are flagged (346 of the 640 false alarms), which, as Section~\ref{sec:err} showed, are often students in difficulty. Logistic regression follows the same curves, with slightly lower cost at every threshold (1,098 at $t=0.25$), a point in its favor if the office cares mostly about alerts.
+
+\textbf{Conclusion.} The threshold does not improve the primary metric, but it does serve the intended use. We therefore keep \textbf{two rules for the same model}: argmax to report macro F1, and $t=0.25$ (chosen by the 3:1 cost) to build the list of students to contact. Since $t=0.25$ is at the edge of the grid, a lower threshold might be cheaper; we did not extend the grid after looking at the test set.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.95\linewidth]{thresholds.png}
+\caption{OOF metrics and hypothetical 3:1 cost by threshold on $P(\text{Dropout})$; solid = random forest, dashed = logistic regression.}
+\label{fig:thr}
+\end{figure}
+
+% ------------------------------------------------------------ 6
+\section{Final evaluation}
+\label{sec:final}
+
+\textbf{Recorded before using the test set} (\texttt{results/final\_selection.json}): random forest with 400 trees, no depth limit, \texttt{min\_samples\_leaf}=4, \texttt{max\_features}=$\sqrt{p}$, \texttt{class\_weight}=balanced, seed 42; the 30 first-semester predictors; the preprocessing of Section~1; argmax for macro F1 and $t=0.25$ for the alert list. This pipeline was trained once on the 3,760 development students (5~s) and evaluated once on the 664 test students, together with the two baselines refitted on the same data.
+
+\begin{table}[tb]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l c c c c c c c c@{}}
+\toprule
+& & & \multicolumn{3}{c}{\textbf{F1 by class}} & \multicolumn{3}{c}{\textbf{Dropout}}\\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+\textbf{Model (test, n = 664)} & \textbf{Macro F1} & Acc. & Drop. & Enr. & Grad. & Recall & Prec. & Missed\\
+\midrule
+Dummy (most frequent) & 0.222 & 0.498 & 0.000 & 0.000 & 0.665 & 0.000 & -- & 214\\
+Dummy (stratified) & 0.288 & 0.342 & 0.244 & 0.150 & 0.471 & 0.248 & 0.241 & 161\\
+\textbf{Random forest, argmax} & \textbf{0.703} & \textbf{0.747} & 0.753 & 0.515 & 0.841 & 0.720 & 0.790 & 60\\
+Random forest, $t=0.25$ & 0.628 & 0.711 & 0.729 & 0.344 & 0.810 & \textbf{0.888} & 0.619 & \textbf{24}\\
+\bottomrule
+\end{tabular}
+\caption{Final evaluation on the reserved test set (214 Dropout, 119 Enrolled, 331 Graduate).}
+\label{tab:test}
+\end{table}
+
+\textbf{Results} (Table~\ref{tab:test}, Figure~\ref{fig:test}). The selected model reaches a \textbf{test macro F1 of 0.703}, more than three times the most-frequent baseline (0.222) and 0.42 above the stratified baseline. The value is about one standard deviation above the CV estimate (0.680 $\pm$ 0.020), so it agrees with cross-validation. \emph{Graduate} (F1 0.84) and \emph{Dropout} (0.75) are recognized well; \emph{Enrolled} is still the weak class (0.52), with errors split between the other two classes. With the alert rule ($t=0.25$) the model \textbf{finds 190 of the 214 future dropouts (recall 0.89) and misses 24 instead of 60}, at the cost of 117 false alarms instead of 41, the same trade-off observed in development.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.7\linewidth]{test_confusion.png}
+\caption{Test confusion matrices of the selected model (rows: true class).}
+\label{fig:test}
+\end{figure}
+
+\textbf{Examples of errors.} The most confident test errors repeat the patterns of Section~\ref{sec:err}. Students 621 and 54 dropped out after an average first semester (2 and 5 courses passed, grade about 10.7, fees up to date) and were predicted \emph{Enrolled}; students 369 and 2126 looked like strong graduates (6--7 courses passed, grade about 13.5) and still left. Nothing in their first-semester record anticipates it. In the other direction, student 854 (no course passed, debtor, fees not up to date) is \emph{Enrolled} but shows every warning sign, and students 2136 and 205, predicted \emph{Dropout} but graduates, passed 4 of 6 courses, the ambiguous middle group.
+
+\textbf{What drives the model.} Permutation importance on the test set \cite{breiman} is dominated by \textbf{courses passed in the first semester} (macro F1 drops by 0.12 when it is shuffled), followed by tuition fees up to date (0.04), first-semester grade (0.03) and number of evaluations (0.03). These are \textbf{associations, not causes}: unpaid fees probably reflect economic difficulty and do not cause dropout on their own.
+
+% ------------------------------------------------------------ 7
+\section{Conclusions and limitations}
+
+\textbf{What we learned.} After one semester, the academic record (above all, how many courses a student passes) and the financial situation identify most future dropouts and graduates. The final model triples the macro F1 of the trivial baseline on unseen students (0.703 vs 0.222) and, with an alert threshold, finds 89\% of the students who will drop out. Cross-validation confirmed that the random forest and logistic regression are practically tied: the forest is ahead in 18 of 25 splits but by only 0.005, and tuning added very little. Most remaining errors are not fixable with a better model: they are dropouts with a normal first semester and enrolled students who are struggling.
+
+\textbf{When it could fail and limitations.}
+\begin{itemize}
+\item \emph{Information.} About one in six dropouts had an ordinary first semester and cannot be detected with these variables; second-semester or attendance data would be needed, at the price of a later alert.
+\item \emph{The Enrolled class} is ambiguous at this moment (F1 about 0.5). The test set has only 119 \emph{Enrolled} students, so per-class test metrics are uncertain.
+\item \emph{Costs are hypothetical.} The best threshold changes with the cost ratio; the office must define it, and its capacity to contact students limits how low $t$ can go.
+\item \emph{Comparison.} Repeated-CV splits overlap, so ``18 of 25'' is descriptive, not a formal test. The search scores are slightly optimistic because the same folds chose and evaluated the configuration.
+\item \emph{External validity.} One Portuguese institution, cohorts 2008/09--2018/19. The model must be retrained and validated before being used in another university, and it should support, not replace, a human decision.
+\end{itemize}
+
+\textbf{Reproducibility.} \texttt{Equipo9\_Parte2.ipynb} regenerates every number, table and figure of this report in about 4--5 minutes; seeds, versions and folder structure are in \texttt{README.md} and \texttt{requirements.txt}. Contributions and use of AI are described in the appendix.
+
+\clearpage
+\begin{thebibliography}{99}
+\bibitem{realinho} Realinho, V., Machado, J., Baptista, L., \& Martins, M.~V. (2022). Predicting student dropout and academic success. \emph{Data}, 7(11), 146. \url{https://doi.org/10.3390/data7110146}
+\bibitem{sklearn} Pedregosa, F. et al. (2011). Scikit-learn: Machine learning in Python. \emph{Journal of Machine Learning Research}, 12, 2825--2830.
+\bibitem{breiman} Breiman, L. (2001). Random forests. \emph{Machine Learning}, 45(1), 5--32. \url{https://doi.org/10.1023/A:1010933404324}
+\bibitem{he} He, H., \& Garcia, E.~A. (2009). Learning from imbalanced data. \emph{IEEE Transactions on Knowledge and Data Engineering}, 21(9), 1263--1284. \url{https://doi.org/10.1109/TKDE.2008.239}
+\bibitem{islr} James, G., Witten, D., Hastie, T., \& Tibshirani, R. (2021). \emph{An Introduction to Statistical Learning with Applications in R} (2nd ed.). Springer. \url{https://www.statlearning.com}
+\bibitem{kaufman} Kaufman, S., Rosset, S., Perlich, C., \& Stitelman, O. (2012). Leakage in data mining: Formulation, detection, and avoidance. \emph{ACM Transactions on Knowledge Discovery from Data}, 6(4), 15. \url{https://doi.org/10.1145/2382577.2382579}
+\bibitem{kotsiantis} Kotsiantis, S., Pierrakeas, C., \& Pintelas, P. (2004). Predicting students' performance in distance learning using machine learning techniques. \emph{Applied Artificial Intelligence}, 18(5), 411--426. \url{https://doi.org/10.1080/08839510490442058}
+\bibitem{sokolova} Sokolova, M., \& Lapalme, G. (2009). A systematic analysis of performance measures for classification tasks. \emph{Information Processing \& Management}, 45(4), 427--437. \url{https://doi.org/10.1016/j.ipm.2009.03.002}
+\bibitem{tinto} Tinto, V. (1975). Dropout from higher education: A theoretical synthesis of recent research. \emph{Review of Educational Research}, 45(1), 89--125. \url{https://doi.org/10.3102/00346543045001089}
+\end{thebibliography}
+
+All models were implemented with scikit-learn \cite{sklearn}; the model families follow \cite{islr}.
+
+\section*{Appendix: Team contributions and use of AI}
+
+\textbf{Contributions.} All three members reviewed the full notebook, report and slides and can explain every decision.
+\begin{itemize}
+\item \textbf{Jose Manuel Daniel Morales:} corrections from Part 1 (\texttt{requirements.txt}, README), error analysis \emph{Dropout} vs \emph{Enrolled}; Sections 1, 2 and 4.
+\item \textbf{Abril Morales Huerta:} validation protocol, hyperparameter searches and comparison of the finalists with repeated cross-validation; Section 3.
+\item \textbf{Anellisse Herrera Maldonado:} threshold analysis, final evaluation on the test set, error examples and interpretation; Sections 5--7.
+\end{itemize}
+
+\textbf{Use of AI.} We used an AI assistant (Claude, by Anthropic) to draft the code of the notebook, this report and the slides, and to format them in \LaTeX. The team made the decisions (protocol, search spaces, selection rule, cost ratio, final model). To verify the output we: (1) restarted the kernel and ran the notebook from start to end; (2) checked every number and figure in the report against the notebook outputs; (3) checked that every transformation is fitted inside the cross-validation folds and that the test set is used only once, after \texttt{final\_selection.json} is written; and (4) checked the references.
+
+\end{document}
